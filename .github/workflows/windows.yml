@@ -1,0 +1,79 @@
+# The Windows program of Prime Edge RouteGen, built for a version and kept as
+# a download for a few days: the office server fetches it, signs it and
+# publishes it in this repository's releases. Built here because GitHub's
+# builds are free in a public repository. The app's code stays in its own
+# private repository: it is read here with a key that can only read it.
+name: Windows build
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to build, e.g. 2026.1202.1257
+        required: true
+      ref:
+        description: The branch or commit of the app to build
+        required: false
+        default: custom-led-display
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: primeedge-itms/PrimeEdgeRouteGenNewUI
+          ref: ${{ github.event.inputs.ref }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # An update must put itself in place on a real Windows before a
+      # program is made: the script the app leaves — waiting for the app to
+      # close, copying the new files, starting it again — run as on a user's
+      # PC.
+      - name: An update installs itself on Windows
+        run: flutter test test/update_file_test.dart
+      - name: Version
+        shell: bash
+        env:
+          GIVEN: ${{ github.event.inputs.version }}
+        run: |
+          case "$GIVEN" in
+            ''|*[!0-9.]*) echo "Not a version: $GIVEN"; exit 1 ;;
+          esac
+          echo "APP_VERSION=$GIVEN" >> "$GITHUB_ENV"
+      - run: flutter build windows --release "--dart-define=APP_VERSION=${{ env.APP_VERSION }}"
+      # The Microsoft runtime beside the program, for a PC without it: copied
+      # only where the build left none.
+      - name: Microsoft runtime
+        shell: pwsh
+        run: |
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            $from = Join-Path $env:WINDIR "System32\$dll"
+            $to = Join-Path build/windows/x64/runner/Release $dll
+            if ((Test-Path $from) -and -not (Test-Path $to)) { Copy-Item $from $to }
+          }
+      # The folder as made for Windows 7 and Vista too: checked, or no
+      # download.
+      - name: Runs on Vista and Windows 7 too
+        shell: pwsh
+        run: |
+          $dir = "build/windows/x64/runner/Release"
+          $need = "rgk32.dll","rgadv.dll","rgnt.dll","rgdx.dll","rgws.dll","rgmfp.dll","rf.dll","rgmfrw.dll","rgdecode.exe","ucrtbase.dll","msvcp140.dll","vcruntime140.dll"
+          foreach ($f in $need) { if (-not (Test-Path "$dir/$f")) { throw "missing: $f" } }
+          if (-not (Test-Path "$dir/d3dcompiler_47.dll")) { Write-Warning "no d3dcompiler_47.dll" }
+          $engine = [System.Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$dir/flutter_windows.dll"))
+          foreach ($h in "rgk32.dll","rgnt.dll","rgws.dll") { if (-not $engine.Contains($h)) { throw "flutter_windows.dll not pointed at $h" } }
+          $patch = Get-ChildItem build/windows/x64 -Recurse -Filter rgpatch.exe | Select-Object -First 1
+          & $patch.FullName $dir
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RouteGen-windows
+          path: build/windows/x64/runner/Release
+          if-no-files-found: error
+          retention-days: 3
