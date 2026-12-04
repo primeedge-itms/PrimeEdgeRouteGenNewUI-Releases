@@ -105,3 +105,49 @@ jobs:
           path: build/windows/x64/runner/Release
           if-no-files-found: error
           retention-days: 3
+
+  # The program as built, started on other 64-bit Windows too: Windows Server
+  # 2022 (as Windows 10), 2025 (as Windows 11) and Windows 11 on an ARM
+  # processor (Snapdragon laptops, which run it as made for Intel and AMD),
+  # as built and without Windows' media part (owner, 2026-12-04: "make the
+  # windows file in a way that it works in any of the windows 64 bit os
+  # irrespective of hp, lenovo, dell, asus and so on"). A machine without a
+  # graphics card each: Flutter draws in software there.
+  opens-everywhere:
+    name: Opens on ${{ matrix.os }}
+    needs: windows
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RouteGen-windows
+          path: Release
+      - name: Opens, as built and without Windows' media part
+        shell: pwsh
+        run: |
+          function Opens($dir, $what) {
+            $p = Start-Process -FilePath (Join-Path $dir "PrimeEdgeRouteGen.exe") -WorkingDirectory $dir -PassThru
+            for ($i = 0; $i -lt 120; $i++) {
+              Start-Sleep -Milliseconds 500
+              $p.Refresh()
+              if ($p.HasExited) { throw "${what}: closed at once, code $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne 0) {
+                Write-Host "${what}: window open ($($i / 2) s)"
+                Stop-Process -Id $p.Id -Force
+                return
+              }
+            }
+            throw "${what}: no window in 60 s"
+          }
+          Write-Host (Get-CimInstance Win32_OperatingSystem).Caption $env:PROCESSOR_ARCHITECTURE
+          $dir = (Resolve-Path Release).Path
+          Opens $dir "As built"
+          $bare = Join-Path $env:RUNNER_TEMP "no-media"
+          Copy-Item $dir $bare -Recurse
+          foreach ($f in "rgmfp.dll", "rf.dll", "rgmfrw.dll") { Remove-Item (Join-Path $bare $f) }
+          Opens $bare "Without the media part"
