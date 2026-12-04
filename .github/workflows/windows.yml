@@ -71,6 +71,34 @@ jobs:
           foreach ($h in "rgk32.dll","rgnt.dll","rgws.dll") { if (-not $engine.Contains($h)) { throw "flutter_windows.dll not pointed at $h" } }
           $patch = Get-ChildItem build/windows/x64 -Recurse -Filter rgpatch.exe | Select-Object -First 1
           & $patch.FullName $dir
+      # A Windows without its media part — Windows' N editions without the
+      # Media Feature Pack (owner, 2026-12-04: "mfplat.DLL was not found"):
+      # the program opens all the same. Its media helpers are taken away, as
+      # such a Windows has not what they lead to, and it is started.
+      - name: Opens without Windows' media part
+        shell: pwsh
+        run: |
+          function Opens($dir, $what) {
+            $p = Start-Process -FilePath (Join-Path $dir "PrimeEdgeRouteGen.exe") -WorkingDirectory $dir -PassThru
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 500
+              $p.Refresh()
+              if ($p.HasExited) { throw "${what}: closed at once, code $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne 0) {
+                Write-Host "${what}: window open ($($i / 2) s)"
+                Stop-Process -Id $p.Id -Force
+                return
+              }
+            }
+            Write-Warning "${what}: running, but no window seen in 30 s"
+            Stop-Process -Id $p.Id -Force
+          }
+          $dir = (Resolve-Path build/windows/x64/runner/Release).Path
+          Opens $dir "As built"
+          $bare = Join-Path $env:RUNNER_TEMP "no-media"
+          Copy-Item $dir $bare -Recurse
+          foreach ($f in "rgmfp.dll", "rf.dll", "rgmfrw.dll") { Remove-Item (Join-Path $bare $f) }
+          Opens $bare "Without the media part"
       - uses: actions/upload-artifact@v4
         with:
           name: RouteGen-windows
